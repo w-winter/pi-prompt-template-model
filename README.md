@@ -72,7 +72,7 @@ All fields are optional. Templates that don't use any extension features (no `mo
 |-------|---------|--------------|
 | `model` | current session model | Which model to use. Accepts a single model, a `provider/model-id` pair, or a comma-separated fallback list (see [Model Format](#model-format)). Ignored when `chain` is set. |
 | `skill` | — | Loads one or more skills. Accepts one name, comma-separated names, or a YAML array; each entry may use the optional `skill:` prefix. Inline runs inject the full content before the agent turn, while delegated runs bind resolved name/path metadata to the outbound request. See [Skill Resolution](#skill-resolution). |
-| `thinking` | — | Thinking level for the model: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. |
+| `thinking` | — | Thinking level for the model: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`. Use `persistent` for [Persistent mode on Codex Astra](#persistent-mode-on-codex-astra). |
 | `description` | — | Short text shown next to the command in autocomplete. |
 | `chain` | — | Declares a reusable pipeline of templates (`step -> step`). When set, the body is ignored. See [Chain Templates](#chain-templates). |
 | `chainContext` | — | Chain templates only. Set to `summary` so delegated steps receive a compact summary of what previous steps did. Steps with `inheritContext: true` are excluded. See [Chain context for delegated steps](#chain-context-for-delegated-steps). |
@@ -136,6 +136,17 @@ You can mix bare IDs and explicit provider specs:
 ```yaml
 model: anthropic/claude-haiku-4-5, openrouter/claude-haiku-4-5, claude-sonnet-4-20250514
 ```
+
+## Persistent Mode on Codex Astra
+
+With the optional [Pi Codex Provider](https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/pi/extensions/codex-provider) installed, a template can run `openai-codex/gpt-6.3-astra` in [Persistent mode](https://github.com/IgorWarzocha/howaboua-agent-stuff/tree/main/pi/extensions/codex-provider#persistent-mode):
+
+```yaml
+model: openai-codex/gpt-6.3-astra
+thinking: persistent
+```
+
+If a template with `thinking: persistent` selects another model, the command reports an error before sending the prompt. Switching away from Astra or setting a fixed level turns Persistent mode off. By default, the command restores your previous model and mode when it ends. Delegated templates (`subagent`) ignore `thinking`.
 
 ## Skills
 

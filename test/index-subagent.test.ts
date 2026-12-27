@@ -418,6 +418,7 @@ test("queued run-prompt executes delegated commands", async () => {
 		await pi.commands.get("prompt-tool")!.handler("on", ctx);
 		await pi.tools.get("run-prompt")!.execute("tool-1", { command: "simplify" });
 		await pi.emit("agent_end", {}, ctx);
+		await new Promise<void>((resolve) => setImmediate(resolve));
 
 		assert.equal(pi.customMessages.length, 1);
 	});

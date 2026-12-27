@@ -3,7 +3,6 @@ import { existsSync } from "node:fs";
 import { resolve as resolvePath } from "node:path";
 import type { Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import {
 	extractChainContextFlag,
 	extractLineupOverrides,
@@ -20,7 +19,8 @@ import { parseChainSteps, parseChainDeclaration, type ChainStep, type ChainStepO
 import { generateBoomerangSummary, generateChainStepSummary, generateIterationSummary, didIterationMakeChanges, getIterationEntries, getLastAssistantText, wasIterationAborted } from "./loop-utils.ts";
 import { isSameModel, selectModelCandidate } from "./model-selection.ts";
 import { notify, summarizePromptDiagnostics, diagnosticsFingerprint } from "./notifications.ts";
-import { preparePromptExecution, renderPromptForResolvedModel } from "./prompt-execution.ts";
+import { isAstra, restoreAstraGuard } from "./astra-persistent.ts";
+import { applyThinking, preparePromptExecution, readThinking, renderPromptForResolvedModel, restoreThinking, type SessionThinking } from "./prompt-execution.ts";
 import {
 	buildPromptCommandDescription,
 	expandCwdPath,
@@ -103,7 +103,7 @@ interface PromptStepResult {
 
 interface PromptTurnRestore {
 	originalModel: Model<any> | undefined;
-	originalThinking: ThinkingLevel | undefined;
+	originalThinking: SessionThinking;
 }
 
 function emitPromptLifecycleEvent(
@@ -152,12 +152,12 @@ const DEFAULT_COMPARE_FINAL_APPLIER_TASK = [
 ].join("\n");
 
 export default function promptModelExtension(pi: ExtensionAPI) {
+	restoreAstraGuard(pi);
 	let prompts = new Map<string, PromptWithModel>();
 	let chainPrompts = new Map<string, PromptWithModel>();
-	let previousModel: Model<any> | undefined;
-	let previousThinking: ThinkingLevel | undefined;
 	let pendingSkillMessage: PendingSkillMessage | undefined;
 	let runtimeModel: Model<any> | undefined;
+	let pendingRestore: PromptTurnRestore | undefined;
 	let chainActive = false;
 	let loopState: LoopState | null = null;
 	let freshCollapse: FreshCollapse | null = null;
@@ -532,8 +532,15 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		await pollUntil(ctx, () => ctx.isIdle(), INVOKE_IDLE_TIMEOUT_MS, "waiting for the run to finish");
 	}
 
-	async function waitForTurnStart(ctx: ExtensionContext) {
-		await pollUntil(ctx, () => !ctx.isIdle(), INVOKE_TURN_START_TIMEOUT_MS, "waiting for the turn to start");
+	// A fast run can start and finish between two idle checks.
+	let starts = 0;
+	pi.on("agent_start", () => { starts++; });
+
+	async function sendPromptAndWait(ctx: ExtensionContext, content: string) {
+		const before = starts;
+		pi.sendUserMessage(content);
+		await pollUntil(ctx, () => starts !== before || !ctx.isIdle(), INVOKE_TURN_START_TIMEOUT_MS, "waiting for the turn to start");
+		await waitForPromptIdle(ctx);
 	}
 
 	function shouldDelegatePrompt(prompt: PromptWithModel, override?: SubagentOverride): boolean {
@@ -553,7 +560,6 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		inheritedModel?: Model<any>,
 		taskPreamble?: string,
 		loopContext?: string,
-		promptTurnRestore?: PromptTurnRestore,
 	): Promise<PromptStepResult | "aborted"> {
 		let deterministicPreamble: string | undefined;
 		if (prompt.deterministic) {
@@ -664,59 +670,47 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 			runtimeModel = prepared.selectedModel.model;
 		}
 
-		if (prompt.thinking) {
-			pi.setThinkingLevel(prompt.thinking);
-		}
+		if (prompt.thinking) applyThinking(pi, ctx, prepared.selectedModel.model, prompt.thinking);
 		pendingSkillMessage = skillResolution.kind === "ready" ? skillResolution.message : undefined;
-
-		if (promptTurnRestore) {
-			const currentModel = getCurrentModel(ctx);
-			if (promptTurnRestore.originalModel && currentModel && !isSameModel(promptTurnRestore.originalModel, currentModel)) {
-				previousModel = promptTurnRestore.originalModel;
-				previousThinking = promptTurnRestore.originalThinking;
-			}
-			if (prompt.thinking && previousThinking === undefined && prompt.thinking !== promptTurnRestore.originalThinking) {
-				previousThinking = promptTurnRestore.originalThinking;
-			}
-		}
 
 		const startId = ctx.sessionManager.getLeafId();
 		const effectiveContent = combinedTaskPreamble
 			? `${combinedTaskPreamble}\n\n${prepared.content}`
 			: prepared.content;
 		const content = loopContext ? `[${loopContext}]\n\n${effectiveContent}` : effectiveContent;
-		pi.sendUserMessage(content);
-		await waitForTurnStart(ctx);
-		await waitForPromptIdle(ctx);
+		await sendPromptAndWait(ctx, content);
 
 		const entries = getIterationEntries(ctx, startId);
 		if (wasIterationAborted(entries)) return "aborted";
 		return { changed: didIterationMakeChanges(entries) };
 	}
 
+	async function restorePendingPrompt(ctx: ExtensionContext) {
+		const restore = pendingRestore;
+		pendingRestore = undefined;
+		if (restore) await restoreSessionState(ctx, restore.originalModel, restore.originalThinking);
+	}
+
 	async function restoreSessionState(
 		ctx: ExtensionContext,
 		originalModel: Model<any> | undefined,
-		originalThinking: ThinkingLevel | undefined,
-		currentModel?: Model<any>,
-		currentThinking?: ThinkingLevel,
+		originalThinking: SessionThinking,
 	) {
 		const restoredParts: string[] = [];
-		const shouldRestoreThinking =
-			originalThinking !== undefined && (currentThinking === undefined || currentThinking !== originalThinking);
-
-		if (originalModel && !isSameModel(originalModel, currentModel)) {
+		if (originalModel && !isSameModel(originalModel, getCurrentModel(ctx))) {
 			const restoredModel = await pi.setModel(originalModel);
 			if (restoredModel) {
 				runtimeModel = originalModel;
 				restoredParts.push(originalModel.id);
 			} else {
 				notify(ctx, `Failed to restore model ${originalModel.provider}/${originalModel.id}`, "error");
+				return;
 			}
 		}
-		if (shouldRestoreThinking) {
-			restoredParts.push(`thinking:${originalThinking}`);
-			pi.setThinkingLevel(originalThinking);
+		const current = readThinking(pi, ctx);
+		if (current.level !== originalThinking.level || current.persistent !== originalThinking.persistent) {
+			restoredParts.push(`thinking:${originalThinking.persistent === "off" ? originalThinking.level : "persistent"}`);
+			restoreThinking(pi, ctx, originalThinking);
 		}
 		if (restoredParts.length > 0) {
 			notify(ctx, `Restored to ${restoredParts.join(", ")}`, "info");
@@ -727,16 +721,14 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		ctx: ExtensionContext,
 		shouldRestore: boolean,
 		originalModel: Model<any> | undefined,
-		originalThinking: ThinkingLevel | undefined,
-		currentModel: Model<any> | undefined,
-		currentThinking: ThinkingLevel | undefined,
+		originalThinking: SessionThinking,
 		errorState: ExecutionErrorState,
 		phase: "loop" | "chain",
 	): Promise<ExecutionErrorState> {
 		if (!shouldRestore) return errorState;
 
 		try {
-			await restoreSessionState(ctx, originalModel, originalThinking, currentModel, currentThinking);
+			await restoreSessionState(ctx, originalModel, originalThinking);
 		} catch (error) {
 			if (errorState.hasError) {
 				notify(
@@ -1195,9 +1187,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 				const finalText = reviewerFailureSummary
 					? `${successfulReviewerText}\n\n${reviewerFailureSummary}`
 					: successfulReviewerText;
-				pi.sendUserMessage(`[Compare review complete: ${name}]\n\n${finalText}`);
-				await waitForTurnStart(ctx);
-				await waitForPromptIdle(ctx);
+				await sendPromptAndWait(ctx, `[Compare review complete: ${name}]\n\n${finalText}`);
 				return;
 			}
 
@@ -1226,9 +1216,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 				args: [],
 			});
 			if (!finalResult?.text) return;
-			pi.sendUserMessage(`[Compare apply complete: ${name}]\n\n${finalResult.text}`);
-			await waitForTurnStart(ctx);
-			await waitForPromptIdle(ctx);
+			await sendPromptAndWait(ctx, `[Compare apply complete: ${name}]\n\n${finalResult.text}`);
 		} catch (error) {
 			notify(ctx, error instanceof Error ? error.message : String(error), "error");
 		}
@@ -1275,9 +1263,8 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		}
 
 		const savedModel = getCurrentModel(ctx);
-		const savedThinking = pi.getThinkingLevel();
+		const savedThinking = readThinking(pi, ctx);
 		let currentModel = savedModel;
-		let currentThinking = savedThinking;
 		const shouldRestore = initialPrompt.restore;
 		const useFresh = freshFlag || initialPrompt.fresh === true;
 		const shouldBoomerang = initialPrompt.boomerang === true;
@@ -1356,7 +1343,6 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 				}
 
 				currentModel = getCurrentModel(ctx);
-				currentThinking = pi.getThinkingLevel();
 				completedIterations++;
 
 				const iterationChanged = delegatedStep
@@ -1388,8 +1374,6 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 				shouldRestore,
 				savedModel,
 				savedThinking,
-				getCurrentModel(ctx),
-				pi.getThinkingLevel(),
 				loopErrorState,
 				"loop",
 			);
@@ -1411,9 +1395,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 			const label = converged
 				? `Delegated loop converged after ${completedIterations} iteration(s): ${name}`
 				: `Delegated loop completed ${completedIterations} iteration(s): ${name}`;
-			pi.sendUserMessage(`[${label}]\n\n${lastDelegatedText}`);
-			await waitForTurnStart(ctx);
-			await waitForPromptIdle(ctx);
+			await sendPromptAndWait(ctx, `[${label}]\n\n${lastDelegatedText}`);
 		}
 
 		if (!loopErrorState.hasError && !loopAborted && shouldBoomerang) {
@@ -1505,9 +1487,8 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 
 		const originalModel = getCurrentModel(ctx);
 		const chainInheritedModel = originalModel;
-		const originalThinking = pi.getThinkingLevel();
+		const originalThinking = readThinking(pi, ctx);
 		let currentModel = originalModel;
-		let currentThinking = originalThinking;
 		chainActive = true;
 		pendingSkillMessage = undefined;
 		const effectiveMax = totalIterations ?? UNLIMITED_LOOP_CAP;
@@ -1622,7 +1603,6 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 						lastDelegatedText = delegated.text;
 
 						currentModel = getCurrentModel(ctx);
-						currentThinking = pi.getThinkingLevel();
 						const stepEntries = getIterationEntries(ctx, stepStartId);
 						if (delegated.changed) iterationChanged = true;
 						chainStepSummaries.push(generateChainStepSummary(stepEntries, stepLabel, stepNumber));
@@ -1693,7 +1673,6 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 							}
 
 							currentModel = getCurrentModel(ctx);
-							currentThinking = pi.getThinkingLevel();
 
 							const stepIterationEntries = getIterationEntries(ctx, stepIterationStartId);
 							const stepIterationChanged = didIterationMakeChanges(stepIterationEntries);
@@ -1745,8 +1724,6 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 				shouldRestore,
 				originalModel,
 				originalThinking,
-				getCurrentModel(ctx),
-				pi.getThinkingLevel(),
 				chainErrorState,
 				"chain",
 			);
@@ -1768,9 +1745,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		}
 
 		if (lastDelegatedText && !chainErrorState.hasError && !chainAborted) {
-			pi.sendUserMessage(`[Delegated chain complete: ${chainStepNames}]\n\n${lastDelegatedText}`);
-			await waitForTurnStart(ctx);
-			await waitForPromptIdle(ctx);
+			await sendPromptAndWait(ctx, `[Delegated chain complete: ${chainStepNames}]\n\n${lastDelegatedText}`);
 		}
 
 		if (chainErrorState.hasError) {
@@ -1908,28 +1883,28 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 			...promptOverrides,
 		};
 		const savedModel = getCurrentModel(ctx);
-		const savedThinking = pi.getThinkingLevel();
+		const savedThinking = readThinking(pi, ctx);
 		const isDelegatedPrompt = shouldDelegatePrompt(effectivePrompt, subagent.override);
-		const promptTurnRestore = !isDelegatedPrompt && prompt.restore
+		pendingRestore = !isDelegatedPrompt && prompt.restore
 			? { originalModel: savedModel, originalThinking: savedThinking }
 			: undefined;
 		const boomerangTargetId = effectivePrompt.boomerang ? ctx.sessionManager.getLeafId() : null;
-		const stepResult = await executePromptStep(
-			effectivePrompt,
-			parseCommandArgs(argsWithoutSubagent),
-			ctx,
-			savedModel,
-			subagent.override,
-			undefined,
-			undefined,
-			undefined,
-			promptTurnRestore,
-		);
-		if (stepResult === "aborted") return ctx.signal?.aborted ? "cancelled" : "failed";
-		if (isDelegatedPrompt && stepResult.text) {
-			pi.sendUserMessage(`[Delegated result: ${name}]\n\n${stepResult.text}`);
-			await waitForTurnStart(ctx);
-			await waitForPromptIdle(ctx);
+		let stepResult: PromptStepResult | "aborted";
+		try {
+			stepResult = await executePromptStep(
+				effectivePrompt,
+				parseCommandArgs(argsWithoutSubagent),
+				ctx,
+				savedModel,
+				subagent.override,
+			);
+			if (stepResult === "aborted") return ctx.signal?.aborted ? "cancelled" : "failed";
+			if (isDelegatedPrompt && stepResult.text) {
+				await sendPromptAndWait(ctx, `[Delegated result: ${name}]\n\n${stepResult.text}`);
+			}
+		} finally {
+			const restore = () => restorePendingPrompt(ctx);
+			if (!await toolManager.processQueue(ctx, restore)) await restore();
 		}
 
 		if (effectivePrompt.boomerang) {
@@ -1994,8 +1969,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		storedCommandCtx = null;
 		invocationCtx = ctx;
 		pendingSkillMessage = undefined;
-		previousModel = undefined;
-		previousThinking = undefined;
+		pendingRestore = undefined;
 		runtimeModel = ctx.model;
 		boomerangCollapse = null;
 		toolManager.clearQueue();
@@ -2048,26 +2022,17 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 	});
 
 	pi.on("agent_end", async (_event, ctx) => {
-		if (chainActive) return;
-		if (loopState) return;
+		if (chainActive || loopState) return;
 
-		const restoreModel = previousModel;
-		const restoreThinking = previousThinking;
-		if (!restoreModel && restoreThinking === undefined && !toolManager.hasQueuedCommand()) return;
-
+		if (!pendingRestore && !toolManager.hasQueuedCommand()) return;
 		runtimeModel = ctx.model;
-
-		previousModel = undefined;
-		previousThinking = undefined;
-
-		const restoreFn = async () => {
-			if (restoreModel || restoreThinking !== undefined) {
-				await restoreSessionState(ctx, restoreModel, restoreThinking, getCurrentModel(ctx), pi.getThinkingLevel());
-			}
-		};
-		const processed = await toolManager.processQueue(ctx, restoreFn);
-		if (processed) return;
-		await restoreFn();
+		// Codex can change Persistent mode only after Pi has settled.
+		if (pendingRestore && !isAstra(pendingRestore.originalModel) && !isAstra(runtimeModel)) {
+			await restorePendingPrompt(ctx);
+		}
+		if (promptActive) return;
+		const commandCtx = storedCommandCtx;
+		if (commandCtx) void toolManager.processQueue(ctx, () => commandCtx.waitForIdle());
 	});
 
 	pi.on("session_before_tree", async (event) => {

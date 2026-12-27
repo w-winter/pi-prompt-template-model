@@ -7,7 +7,8 @@ import { getAgentDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 import { parseChainDeclaration } from "./chain-parser.ts";
 
 const CONFIG_DIR_NAME = ".pi";
-const VALID_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+type PromptThinking = ThinkingLevel | "persistent";
+const VALID_THINKING_LEVELS: readonly PromptThinking[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max", "persistent"];
 const TEMPLATE_FRONTMATTER_FIELDS = [
 	"model",
 	"chain",
@@ -96,8 +97,8 @@ export interface PromptWithModel {
 	chainContext?: "summary";
 	restore: boolean;
 	skill?: string[];
-	thinking?: ThinkingLevel;
-	thinkingLevels?: ThinkingLevel[];
+	thinking?: PromptThinking;
+	thinkingLevels?: PromptThinking[];
 	rotate?: boolean;
 	fresh?: boolean;
 	loop?: number | null;
@@ -1222,19 +1223,21 @@ function normalizeChainContext(
 	return undefined;
 }
 
+function isPromptThinking(value: string): value is PromptThinking {
+	return VALID_THINKING_LEVELS.some((level) => level === value);
+}
+
 function normalizeThinking(
 	value: unknown,
 	filePath: string,
 	source: PromptSource,
 	diagnostics: PromptLoaderDiagnostic[],
-): ThinkingLevel | undefined {
+): PromptThinking | undefined {
 	const thinking = normalizeStringField("thinking", value, filePath, source, diagnostics);
 	if (thinking === undefined) return undefined;
 
 	const normalized = thinking.toLowerCase();
-	if ((VALID_THINKING_LEVELS as readonly string[]).includes(normalized)) {
-		return normalized as ThinkingLevel;
-	}
+	if (isPromptThinking(normalized)) return normalized;
 
 	diagnostics.push(
 		createDiagnostic(
@@ -1253,16 +1256,12 @@ function normalizeThinkingLevels(
 	filePath: string,
 	source: PromptSource,
 	diagnostics: PromptLoaderDiagnostic[],
-): ThinkingLevel[] | undefined {
+): PromptThinking[] | undefined {
 	if (typeof value !== "string") return undefined;
 
-	const levels = value
-		.split(",")
-		.map((item) => item.trim())
-		.filter(Boolean);
-
-	const invalidLevel = levels.find((level) => !(VALID_THINKING_LEVELS as readonly string[]).includes(level.toLowerCase()));
-	if (invalidLevel) {
+	const levels = value.split(",").map((item) => item.trim().toLowerCase()).filter(Boolean);
+	if (!levels.every(isPromptThinking)) {
+		const invalidLevel = levels.find((level) => !isPromptThinking(level));
 		diagnostics.push(
 			createDiagnostic(
 				"invalid-thinking-levels",
@@ -1286,7 +1285,7 @@ function normalizeThinkingLevels(
 		return undefined;
 	}
 
-	return levels.map((level) => level.toLowerCase() as ThinkingLevel);
+	return levels;
 }
 
 interface ConfiguredPromptPath {
@@ -1819,8 +1818,8 @@ function loadPromptsWithModelFromDir(
 				const safeCwd = (chain || subagent !== undefined || hasLineup) ? cwd : undefined;
 				const description = normalizeStringField("description", frontmatter.description, fullPath, source, diagnostics) ?? "";
 				const skill = chain ? undefined : normalizeSkillNames(frontmatter.skill, fullPath, source, diagnostics);
-				let thinking: ThinkingLevel | undefined;
-				let thinkingLevels: ThinkingLevel[] | undefined;
+				let thinking: PromptThinking | undefined;
+				let thinkingLevels: PromptThinking[] | undefined;
 				if (!chain) {
 					if (rotate && typeof frontmatter.thinking === "string" && frontmatter.thinking.includes(",")) {
 						thinkingLevels = normalizeThinkingLevels(frontmatter.thinking, models.length, fullPath, source, diagnostics);

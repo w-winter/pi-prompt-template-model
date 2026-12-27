@@ -83,6 +83,7 @@ class FakePi {
 		for (const handler of this.hooks.get(event) ?? []) {
 			await handler(payload, ctx);
 		}
+		if (event === "agent_end") await new Promise<void>((resolve) => setImmediate(resolve));
 	}
 
 	async emitWithResult(event: string, payload: any, ctx: any) {
@@ -1683,7 +1684,7 @@ test("queued run-prompt executes chain templates through runPromptCommand routin
 	});
 });
 
-test("queued run-prompt restores pending session state before executing queued command", async () => {
+test("each prompt restores the original model before the next queued command", async () => {
 	await withTempHome(async (root) => {
 		const cwd = join(root, "project");
 		mkdirSync(join(cwd, ".pi", "prompts"), { recursive: true });
@@ -1704,7 +1705,7 @@ test("queued run-prompt restores pending session state before executing queued c
 		const first = pi.commands.get("first");
 		assert.ok(first);
 		await first.handler("", ctx);
-		assert.deepEqual(pi.setModelCalls, ["anthropic/loop-first"]);
+		assert.deepEqual(pi.setModelCalls, ["anthropic/loop-first", "anthropic/base-model"]);
 
 		const promptTool = pi.commands.get("prompt-tool");
 		assert.ok(promptTool);
@@ -1715,7 +1716,7 @@ test("queued run-prompt restores pending session state before executing queued c
 		await runPromptTool.execute("tool-call-1", { command: "second" });
 
 		await pi.emit("agent_end", {}, ctx);
-		assert.deepEqual(pi.setModelCalls, ["anthropic/loop-first", "anthropic/base-model", "anthropic/loop-second"]);
+		assert.deepEqual(pi.setModelCalls, ["anthropic/loop-first", "anthropic/base-model", "anthropic/loop-second", "anthropic/base-model"]);
 	});
 });
 
@@ -2456,7 +2457,7 @@ test("session switch clears queued skill message", async () => {
 	});
 });
 
-test("session switch clears pending restore state", async () => {
+test("single prompts restore on completion, not after a subsequent session's turn", async () => {
 	await withTempHome(async (root) => {
 		const cwd = join(root, "project");
 		mkdirSync(join(cwd, ".pi", "prompts"), { recursive: true });
@@ -2475,10 +2476,10 @@ test("session switch clears pending restore state", async () => {
 		const deslop = pi.commands.get("deslop");
 		assert.ok(deslop);
 		await deslop.handler("demo", ctx);
-		assert.deepEqual(pi.setModelCalls, ["anthropic/target-model"]);
+		assert.deepEqual(pi.setModelCalls, ["anthropic/target-model", "anthropic/base-model"]);
 			await pi.emit("session_start", { reason: "resume" }, ctx);
 		await pi.emit("agent_end", {}, ctx);
-		assert.deepEqual(pi.setModelCalls, ["anthropic/target-model"]);
+		assert.deepEqual(pi.setModelCalls, ["anthropic/target-model", "anthropic/base-model"]);
 	});
 });
 
@@ -2797,7 +2798,7 @@ test("--model flag overrides prompt model for single execution", async () => {
 		assert.ok(command);
 		await command.handler("--model=anthropic/claude-opus-4-6", ctx);
 
-		assert.deepEqual(pi.setModelCalls, ["anthropic/claude-opus-4-6"]);
+		assert.deepEqual(pi.setModelCalls, ["anthropic/claude-opus-4-6", `anthropic/${MODEL_ID}`]);
 		assert.deepEqual(pi.userMessages, ["review code"]);
 	});
 });

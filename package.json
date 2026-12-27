@@ -24,6 +24,7 @@
   "files": [
     "index.ts",
     "args.ts",
+    "astra-persistent.ts",
     "chain-parser.ts",
     "loop-utils.ts",
     "model-selection.ts",
