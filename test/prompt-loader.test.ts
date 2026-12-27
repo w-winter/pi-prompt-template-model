@@ -344,6 +344,21 @@ test("loadPromptsWithModel ignores generic prompts without model or extension fe
 	});
 });
 
+test("loadPromptsWithModel ignores generic stored prompts with non-template frontmatter syntax", () => {
+	withTempHome((root) => {
+		const cwd = join(root, "project");
+		mkdirSync(join(cwd, ".pi", "prompts"), { recursive: true });
+		writeFileSync(
+			join(cwd, ".pi", "prompts", "rp-address-review-cli.md"),
+			'---\nargument-hint: [tasks = <path-to-plan-or-tasks-log.md>] [reviews = <path_to_review_feedback.md>]\n---\nbody',
+		);
+
+		const result = loadPromptsWithModel(cwd);
+		assert.equal(result.prompts.has("rp-address-review-cli"), false);
+		assert.equal(result.diagnostics.length, 0);
+	});
+});
+
 test("loadPromptsWithModel can include plain prompts for chain resolution without changing default loading", () => {
 	withTempHome((root) => {
 		const cwd = join(root, "project");

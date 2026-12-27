@@ -8,6 +8,32 @@ import { parseChainDeclaration } from "./chain-parser.ts";
 
 const CONFIG_DIR_NAME = ".pi";
 const VALID_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const TEMPLATE_FRONTMATTER_FIELDS = [
+	"model",
+	"chain",
+	"chainContext",
+	"skill",
+	"thinking",
+	"rotate",
+	"fresh",
+	"loop",
+	"converge",
+	"boomerang",
+	"parallel",
+	"worktree",
+	"deterministic",
+	"run",
+	"script",
+	"subagent",
+	"inheritContext",
+	"cwd",
+	"bestOfN",
+	"workers",
+	"reviewers",
+	"finalApplier",
+].join("|");
+const TEMPLATE_FRONTMATTER_FIELD_PATTERN = new RegExp(`^\\s*(?:-\\s*)?(?:${TEMPLATE_FRONTMATTER_FIELDS})\\s*(?::|$)`, "m");
+const MODEL_CONDITIONAL_DIRECTIVE_PATTERN = /<if-model(?:\s|>)|<else(?:\s|>)|<\/if-model\s*>|<\/else(?:\s|>)/;
 export const RESERVED_COMMAND_NAMES = new Set([
 	"chain-prompts",
 	"prompt-tool",
@@ -1449,6 +1475,23 @@ function canonicalizePromptFile(filePath: string): string {
 	}
 }
 
+function extractRawFrontmatter(rawContent: string): string | undefined {
+	const normalized = rawContent.replace(/\r\n/g, "\n");
+	if (!normalized.startsWith("---\n")) return undefined;
+
+	const closingMatch = /^---\s*$/m.exec(normalized.slice(4));
+	if (!closingMatch) return undefined;
+	return normalized.slice(4, 4 + closingMatch.index);
+}
+
+function hasPromptTemplateMarker(rawContent: string, includePlainPrompts: boolean): boolean {
+	if (includePlainPrompts) return true;
+	if (MODEL_CONDITIONAL_DIRECTIVE_PATTERN.test(rawContent)) return true;
+
+	const rawFrontmatter = extractRawFrontmatter(rawContent);
+	return rawFrontmatter !== undefined && TEMPLATE_FRONTMATTER_FIELD_PATTERN.test(rawFrontmatter);
+}
+
 function loadPromptsWithModelFromDir(
 	dir: string,
 	source: PromptSource,
@@ -1539,6 +1582,8 @@ function loadPromptsWithModelFromDir(
 
 			try {
 				const rawContent = readFileSync(fullPath, "utf-8");
+				if (!hasPromptTemplateMarker(rawContent, includePlainPrompts)) continue;
+
 				const parsed = parseFrontmatter<Record<string, unknown>>(rawContent);
 				const frontmatter = normalizeFrontmatterRecord(parsed.frontmatter, fullPath, source, diagnostics);
 				if (!frontmatter) continue;
@@ -1844,7 +1889,7 @@ function loadPromptsWithModelFromDir(
 						);
 					}
 				}
-				const hasModelConditionalDirectives = /<if-model(?:\s|>)|<else(?:\s|>)|<\/if-model\s*>|<\/else(?:\s|>)/.test(body);
+				const hasModelConditionalDirectives = MODEL_CONDITIONAL_DIRECTIVE_PATTERN.test(body);
 				const hasExtensionSpecificConfig =
 					skill !== undefined ||
 					thinking !== undefined ||
