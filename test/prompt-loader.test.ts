@@ -593,6 +593,24 @@ test("loadPromptsWithModel parses rotate frontmatter field on non-chain template
 	});
 });
 
+test("loadPromptsWithModel parses rotate: after-current with paired thinking levels", () => {
+	withTempHome((root) => {
+		const cwd = join(root, "project");
+		mkdirSync(join(cwd, ".pi", "prompts"), { recursive: true });
+		writeFileSync(
+			join(cwd, ".pi", "prompts", "rotate-after-current.md"),
+			"---\nmodel: claude-sonnet-4-20250514, claude-opus-4-5\nrotate: after-current\nthinking: high, xhigh\n---\nbody",
+		);
+
+		const result = loadPromptsWithModel(cwd);
+		const prompt = result.prompts.get("rotate-after-current");
+		assert.ok(prompt);
+		assert.equal(prompt.rotate, "after-current");
+		assert.deepEqual(prompt.thinkingLevels, ["high", "xhigh"]);
+		assert.deepEqual(result.diagnostics, []);
+	});
+});
+
 test("loadPromptsWithModel ignores rotate on chain templates without diagnostics", () => {
 	withTempHome((root) => {
 		const cwd = join(root, "project");

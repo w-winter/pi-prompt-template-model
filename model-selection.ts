@@ -110,6 +110,13 @@ async function hasUsableAuth(model: Model<any>, registry: RegistryLike, scopedMo
 	return false;
 }
 
+/** Index of the entry after the one matching `currentModel`, wrapping at the end; 0 when no entry matches. */
+export function rotationIndexAfter(modelSpecs: readonly string[], currentModel: Model<any> | undefined): number {
+	if (!currentModel) return 0;
+	const index = modelSpecs.findIndex((spec) => modelSpecMatches(spec, currentModel));
+	return index === -1 ? 0 : (index + 1) % modelSpecs.length;
+}
+
 export async function selectModelCandidate(
 	modelSpecs: string[],
 	currentModel: Model<any> | undefined,

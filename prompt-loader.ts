@@ -99,7 +99,8 @@ export interface PromptWithModel {
 	skill?: string[];
 	thinking?: PromptThinking;
 	thinkingLevels?: PromptThinking[];
-	rotate?: boolean;
+	/** `true` starts each loop's rotation at the first model; `after-current` starts after the session's model when the list includes it. */
+	rotate?: true | "after-current";
 	fresh?: boolean;
 	loop?: number | null;
 	converge?: boolean;
@@ -321,6 +322,7 @@ function normalizeBooleanField(
 	filePath: string,
 	source: PromptSource,
 	diagnostics: PromptLoaderDiagnostic[],
+	acceptedValues = "true or false",
 ): boolean {
 	if (value === undefined) return defaultValue;
 	const parsed = parseBooleanValue(value);
@@ -331,7 +333,7 @@ function normalizeBooleanField(
 			`invalid-${field}`,
 			filePath,
 			source,
-			`Using default ${field}=${defaultValue} for ${filePath}: frontmatter field "${field}" must be true or false.`,
+			`Using default ${field}=${defaultValue} for ${filePath}: frontmatter field "${field}" must be ${acceptedValues}.`,
 		),
 	);
 	return defaultValue;
@@ -1799,7 +1801,11 @@ function loadPromptsWithModelFromDir(
 				const parsedModels = chain ? [] : normalizeModelSpecs(frontmatter.model, fullPath, source, diagnostics);
 				if (!chain && hasModelField && !parsedModels) continue;
 				const models = chain ? [] : (parsedModels ?? []);
-				const rotate = chain ? false : normalizeBooleanField(frontmatter.rotate, "rotate", false, fullPath, source, diagnostics);
+				const rotate = chain
+					? undefined
+					: frontmatter.rotate === "after-current"
+						? "after-current"
+						: normalizeBooleanField(frontmatter.rotate, "rotate", false, fullPath, source, diagnostics, "true, false, or after-current") || undefined;
 
 				const name = entry.name.slice(0, -3);
 				if (RESERVED_COMMAND_NAMES.has(name)) {
@@ -1918,7 +1924,7 @@ function loadPromptsWithModelFromDir(
 					skill,
 					thinking,
 					thinkingLevels,
-					rotate: rotate || undefined,
+					rotate,
 					fresh: fresh || undefined,
 					loop: loop !== undefined ? loop : undefined,
 					converge: converge === false ? false : undefined,
@@ -2091,7 +2097,7 @@ export function buildPromptCommandDescription(prompt: PromptWithModel): string {
 		return prompt.description ? `${prompt.description} ${details}` : details;
 	}
 	const modelLabel = prompt.models.length > 0 ? prompt.models.map((model) => model.split("/").pop() || model).join("|") : "current";
-	const rotateLabel = prompt.rotate ? " rotate" : "";
+	const rotateLabel = prompt.rotate === "after-current" ? " rotate:after-current" : prompt.rotate ? " rotate" : "";
 	const skillLabel = prompt.skill ? ` +${prompt.skill.join(",")}` : "";
 	const thinkingValue = prompt.thinkingLevels ? prompt.thinkingLevels.join(",") : prompt.thinking;
 	const thinkingLabel = thinkingValue ? ` ${thinkingValue}` : "";

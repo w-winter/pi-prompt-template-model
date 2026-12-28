@@ -17,7 +17,7 @@ import {
 } from "./args.ts";
 import { parseChainSteps, parseChainDeclaration, type ChainStep, type ChainStepOrParallel, type ParallelChainStep } from "./chain-parser.ts";
 import { generateBoomerangSummary, generateChainStepSummary, generateIterationSummary, didIterationMakeChanges, getIterationEntries, getLastAssistantText, wasIterationAborted } from "./loop-utils.ts";
-import { isSameModel, selectModelCandidate } from "./model-selection.ts";
+import { isSameModel, rotationIndexAfter, selectModelCandidate } from "./model-selection.ts";
 import { notify, summarizePromptDiagnostics, diagnosticsFingerprint } from "./notifications.ts";
 import { isAstra, restoreAstraGuard } from "./astra-persistent.ts";
 import { applyThinking, preparePromptExecution, readThinking, renderPromptForResolvedModel, restoreThinking, type SessionThinking } from "./prompt-execution.ts";
@@ -1272,6 +1272,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 		const isUnlimited = totalIterations === null;
 		const useConverge = converge && initialPrompt.converge !== false;
 		const anchorId = useFresh || shouldBoomerang ? ctx.sessionManager.getLeafId() : null;
+		const rotationStart = initialPrompt.rotate === "after-current" ? rotationIndexAfter(initialPrompt.models, savedModel) : 0;
 
 		loopState = { currentIteration: 1, totalIterations };
 		accumulatedSummaries = [];
@@ -1300,7 +1301,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 				let iterationPrompt = effectivePrompt;
 				loopState!.rotationLabel = undefined;
 				if (effectivePrompt.rotate && effectivePrompt.models.length > 1) {
-					const rotationIndex = i % effectivePrompt.models.length;
+					const rotationIndex = (rotationStart + i) % effectivePrompt.models.length;
 					const rotatedThinking = effectivePrompt.thinkingLevels
 						? effectivePrompt.thinkingLevels[rotationIndex]
 						: effectivePrompt.thinking;

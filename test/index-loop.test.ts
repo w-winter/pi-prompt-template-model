@@ -1013,6 +1013,40 @@ test("loop rotation cycles comma-separated thinking levels across iterations", a
 	});
 });
 
+test("rotate: after-current starts with the model after the active one and keeps thinking levels paired", async () => {
+	await withTempHome(async (root) => {
+		const cwd = join(root, "project");
+		mkdirSync(join(cwd, ".pi", "prompts"), { recursive: true });
+		writeFileSync(
+			join(cwd, ".pi", "prompts", "rotate-after-current.md"),
+			"---\nmodel: anthropic/rotate-one, anthropic/rotate-two, anthropic/rotate-three\nthinking: high, xhigh, off\nloop: 4\nconverge: false\nrotate: after-current\nrestore: false\n---\nROTATE",
+		);
+
+		const rotateOne = { provider: "anthropic", id: "rotate-one" };
+		const rotateTwo = { provider: "anthropic", id: "rotate-two" };
+		const rotateThree = { provider: "anthropic", id: "rotate-three" };
+
+		const pi = new FakePi();
+		pi.currentModel = rotateTwo;
+		// SAFETY: FakePi implements the ExtensionAPI members this extension calls during loop tests.
+		promptModelExtension(pi as never);
+		const { ctx } = createContext(cwd, pi, [rotateOne, rotateTwo, rotateThree]);
+		await pi.emit("session_start", {}, ctx);
+
+		const command = pi.commands.get("rotate-after-current");
+		assert.ok(command);
+		await command.handler("", ctx);
+
+		assert.deepEqual(pi.setModelCalls, [
+			"anthropic/rotate-three",
+			"anthropic/rotate-one",
+			"anthropic/rotate-two",
+			"anthropic/rotate-three",
+		]);
+		assert.deepEqual(pi.thinkingCalls, ["off", "high", "xhigh", "off"]);
+	});
+});
+
 test("loop rotation still converges early when an iteration makes no changes", async () => {
 	await withTempHome(async (root) => {
 		const cwd = join(root, "project");

@@ -83,7 +83,7 @@ All fields are optional. Templates that don't use any extension features (no `mo
 |-------|---------|--------------|
 | `restore` | `true` | After the command finishes, switch back to whatever model and thinking level were active before. Set `false` to stay on the new model. |
 | `loop` | — | Run this template multiple times by default (1–999, `true`, or `unlimited`). CLI `--loop` overrides this. See [Loop Execution](#loop-execution). |
-| `rotate` | `false` | When `true` and looping, cycle through models in the `model` list instead of using fallback semantics. Thinking levels can also be comma-separated to pair with each model. |
+| `rotate` | `false` | When `true` and looping, cycle through models in the `model` list instead of using fallback semantics. Thinking levels can also be comma-separated to pair with each model. Set `after-current` to start with the model after the session's current model. See [Model Rotation](#model-rotation). |
 | `fresh` | `false` | When looping, collapse the conversation between iterations to a brief summary instead of carrying the full context forward. Saves tokens on long loops. |
 | `converge` | `true` | When looping, stop early if an iteration makes no file changes. Set `false` to always run every iteration. |
 | `boomerang` | `false` | After a non-chain prompt finishes, collapse its execution context back to the branch point with a brief summary. Works with loops, including `fresh` loop summaries. Useful for review prompts like `/double-check`. |
@@ -596,6 +596,21 @@ Each iteration gets fresh context, a different model, and its own thinking level
 - Comma-separated (`thinking: high, max, off`) — positional, must match the number of models.
 - Omitted — each iteration inherits the session default.
 
+`rotate: true` always starts with the first model. With `rotate: after-current`, the rotation starts with the model after the session's current model when the list includes it, so the model you were talking to doesn't answer twice in a row. Otherwise it starts with the first model. Paired thinking levels shift with their models.
+
+```markdown
+---
+model: claude-opus-4-6, gpt-5.4
+thinking: high, max
+loop: 2
+rotate: after-current
+converge: false
+---
+Give your view on this, and compare it with any earlier replies: $@
+```
+
+If the session is on Opus, GPT-5.4 answers first and Opus answers second. If it is on GPT-5.4, Opus answers first. From any other model, the rotation starts with Opus.
+
 Without `loop`, `rotate` has no effect and comma-separated `model` keeps normal fallback behavior.
 
 ## Chaining Templates
@@ -868,6 +883,7 @@ This fork includes [upstream 0.12.3](https://github.com/nicobailon/pi-prompt-tem
 
 - Supports `thinking: persistent` for [Persistent mode on Codex Astra](#persistent-mode-on-codex-astra).
 - Adds [phase presets](#phase-presets) that the agent activates and restores across turns.
+- Adds `rotate: after-current`, which starts a [model rotation](#model-rotation) with the model after the session's current model.
 - Keeps template thinking levels from overwriting the level [pi-model-sort](https://github.com/w-winter/pi-model-sort) remembers for each model.
 - Skips prompt files that use none of this extension's frontmatter fields or `<if-model>` blocks before parsing them, so frontmatter written for other tools produces no warnings.
 - Keeps a skill queued for your next prompt when an extension starts a run, such as a background notification. This requires Pi 1.2.0 or later.
