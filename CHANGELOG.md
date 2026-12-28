@@ -11,6 +11,7 @@
 - The extension now requires Pi 1.2.0 or later to distinguish user prompts from runs started by extensions.
 
 ### Fixed
+- Rewinding to a Persistent Astra turn on another model no longer causes the next template to fail when restoring your settings.
 - Command discovery skips plain prompts before parsing their frontmatter, so non-YAML argument hints in those files no longer trigger warnings.
 - Background notifications that start an agent run no longer consume skills queued for the next user prompt.
 

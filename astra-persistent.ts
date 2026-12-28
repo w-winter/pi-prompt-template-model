@@ -28,8 +28,8 @@ export function supportsPersistent(pi: PersistentAPI, ctx: ExtensionContext): bo
 // Codex Conversion's /persistent command can span models. Only the "astra" scope ends on switch.
 export type PersistentMode = "astra" | "session" | "off";
 
-export function persistentMode(pi: PersistentAPI, ctx: ExtensionContext): PersistentMode {
-  const branch = ctx.sessionManager.getBranch();
+export function persistentMode(pi: PersistentAPI, ctx: ExtensionContext, fromId?: string): PersistentMode {
+  const branch = ctx.sessionManager.getBranch(fromId);
   let scope: "astra" | "session" | undefined;
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
@@ -74,11 +74,16 @@ function currentSwitch(): Switch {
 }
 
 export function restoreAstraGuard(pi: PersistentAPI): void {
-  const restore = (_event: { type: "resources_discover" | "session_tree" }, ctx: ExtensionContext) => {
+  pi.on("resources_discover", (_event, ctx) => {
     if (persistentMode(pi, ctx) === "astra") guardSwitch(pi, ctx);
-  };
-  pi.on("resources_discover", restore);
-  pi.on("session_tree", restore);
+  });
+  pi.on("session_tree", ({ oldLeafId }, ctx) => {
+    if (persistentMode(pi, ctx) !== "astra") return;
+    if (isAstra(ctx.model)) return guardSwitch(pi, ctx);
+    // Tree navigation restores branch entries but keeps the current model.
+    const wasSessionWide = oldLeafId !== null && persistentMode(pi, ctx, oldLeafId) === "session";
+    setPersistent(pi, ctx, wasSessionWide ? "session" : "off");
+  });
 }
 
 function guardSwitch(pi: PersistentAPI, ctx: ExtensionContext): void {

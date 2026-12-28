@@ -148,6 +148,8 @@ thinking: persistent
 
 If a template with `thinking: persistent` selects another model, the command reports an error before sending the prompt. Switching away from Astra or setting a fixed level turns Persistent mode off. By default, the command restores your previous model and mode when it ends. Delegated templates (`subagent`) ignore `thinking`.
 
+If you rewind to a Persistent Astra turn while using another model, Pi keeps your current model. Persistent mode stays off unless you had it on for the whole session before rewinding.
+
 ## Skills
 
 Normally, pi lists available skills in the system prompt, the agent reads your task, decides which skill it needs, and loads it with the read tool. That's an extra round-trip, and the agent might not pick the right one.
