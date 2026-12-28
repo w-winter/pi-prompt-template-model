@@ -2028,7 +2028,7 @@ test("chain cleanup runs even when restore throws", async () => {
 		await assert.rejects(chainPrompts.handler("worker", ctx), /restore-crash/);
 		assert.deepEqual(pi.setModelCalls, ["anthropic/target-model", "anthropic/base-model"]);
 
-		assert.equal(await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx), undefined);
+		assert.equal(await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx), undefined);
 	});
 });
 
@@ -2048,7 +2048,7 @@ test("run-prompt guidance stays in tool metadata instead of per-turn system prom
 		assert.ok(runPrompt);
 		assert.match(runPrompt.promptSnippet ?? "", /run slash\/prompt templates/i);
 		assert.deepEqual(runPrompt.promptGuidelines, ["For run-prompt: Prefer review templates."]);
-		assert.equal(await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx), undefined);
+		assert.equal(await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx), undefined);
 	});
 });
 
@@ -2197,7 +2197,7 @@ test("prompt without model inherits current model for conditionals and skill inj
 		assert.deepEqual(pi.userMessages, ["KEEP"]);
 		assert.deepEqual(pi.setModelCalls, []);
 
-		const beforeStart = await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx);
+		const beforeStart = await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx);
 		assert.ok(beforeStart);
 		const message = beforeStart.message as { customType?: string; content?: string } | undefined;
 		assert.equal(message?.customType, "skill-loaded");
@@ -2267,7 +2267,7 @@ test("queued model-less prompt uses agent-end runtime model when stored command 
 	});
 });
 
-test("skill injects as before_agent_start message without mutating system prompt", async () => {
+test("custom starts retain pending skill messages and receive shared prompt guidance", async () => {
 	await withTempHome(async (root) => {
 		const cwd = join(root, "project");
 		mkdirSync(join(cwd, ".pi", "prompts"), { recursive: true });
@@ -2285,7 +2285,14 @@ test("skill injects as before_agent_start message without mutating system prompt
 		await deslop.handler("demo", ctx);
 		assert.deepEqual(pi.userMessages, ["TASK:demo"]);
 
-		const beforeStart = await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx);
+		const customStart = {
+			messageType: "custom",
+			message: { role: "custom", customType: "follow-up", content: "continue", display: false, timestamp: 0 },
+			systemPrompt: "BASE",
+			systemPromptOptions: {},
+		};
+		assert.equal(await pi.emitWithResult("before_agent_start", customStart, ctx), undefined);
+		const beforeStart = await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx);
 		assert.ok(beforeStart);
 		assert.equal("systemPrompt" in beforeStart, false);
 		const message = beforeStart.message as
@@ -2302,7 +2309,12 @@ test("skill injects as before_agent_start message without mutating system prompt
 		assert.match(message.content ?? "", /<skill name="tmux">/);
 		assert.match(message.content ?? "", /Always use tmux\./);
 		assert.equal(message.details?.skillName, "tmux");
-		assert.equal(await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx), undefined);
+		assert.equal(await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx), undefined);
+		const promptTool = pi.commands.get("prompt-tool");
+		assert.ok(promptTool);
+		await promptTool.handler("on", ctx);
+		assert.equal(await pi.emitWithResult("before_agent_start", customStart, ctx), undefined);
+		assert.match(pi.tools.get("run-prompt")?.promptSnippet ?? "", /run slash\/prompt templates/i);
 	});
 });
 
@@ -2322,7 +2334,7 @@ test("multiple skills inject as separate blocks in one atomic context message", 
 		await pi.emit("session_start", {}, ctx);
 		await pi.commands.get("deslop")!.handler("demo", ctx);
 
-		const beforeStart = await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx);
+		const beforeStart = await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx);
 		const message = beforeStart?.message as {
 			content?: string;
 			details?: { skillName?: string; skills?: Array<{ skillName: string; skillPath: string }> };
@@ -2352,7 +2364,7 @@ test("multiple skill resolution aborts atomically when a later skill is missing"
 
 		assert.deepEqual(pi.setModelCalls, []);
 		assert.deepEqual(pi.userMessages, []);
-		assert.equal(await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx), undefined);
+		assert.equal(await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx), undefined);
 		assert.match(getNotifications().join("\n"), /Skill "missing-skill" not found/);
 	});
 });
@@ -2377,7 +2389,7 @@ test("skill resolves from registered skill commands and supports skill: prefix",
 		await deslop.handler("demo", ctx);
 		assert.deepEqual(pi.userMessages, ["TASK:demo"]);
 
-		const beforeStart = await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx);
+		const beforeStart = await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx);
 		assert.ok(beforeStart);
 		const message = beforeStart.message as { content?: string; details?: { skillName?: string; skillPath?: string } } | undefined;
 		assert.ok(message);
@@ -2409,7 +2421,7 @@ test("missing skill aborts before model switch and before_agent_start injection"
 		assert.deepEqual(pi.setModelCalls, []);
 		assert.deepEqual(pi.currentModel, baseModel);
 		assert.deepEqual(pi.userMessages, []);
-		assert.equal(await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx), undefined);
+		assert.equal(await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx), undefined);
 		assert.match(getNotifications().join("\n"), /Skill "missing-skill" not found/);
 	});
 });
@@ -2453,7 +2465,7 @@ test("session switch clears queued skill message", async () => {
 		assert.ok(deslop);
 		await deslop.handler("demo", ctx);
 			await pi.emit("session_start", { reason: "resume" }, ctx);
-		assert.equal(await pi.emitWithResult("before_agent_start", { systemPrompt: "BASE" }, ctx), undefined);
+		assert.equal(await pi.emitWithResult("before_agent_start", { messageType: "user", prompt: "test prompt", images: undefined, systemPrompt: "BASE", systemPromptOptions: {} }, ctx), undefined);
 	});
 });
 

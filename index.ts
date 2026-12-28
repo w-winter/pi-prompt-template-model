@@ -2011,7 +2011,7 @@ export default function promptModelExtension(pi: ExtensionAPI) {
 			systemPrompt += `\n\nYou are on ${iterText} of the same prompt. Previous iterations and their results are visible in the conversation above. Build on that work — focus on what remains to improve.`;
 		}
 
-		const skillMessage = consumePendingSkillMessage();
+		const skillMessage = event.messageType === "user" ? consumePendingSkillMessage() : undefined;
 		const hasSystemPromptOverride = systemPrompt !== event.systemPrompt;
 		if (!hasSystemPromptOverride && !skillMessage) return;
 
