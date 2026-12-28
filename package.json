@@ -39,6 +39,7 @@
     "subagent-widget.ts",
     "skill-loaded-renderer.ts",
     "tool-manager.ts",
+    "phase-presets.ts",
     "template-conditionals.ts",
     "examples",
     "skills",

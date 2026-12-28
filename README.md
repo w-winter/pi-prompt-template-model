@@ -21,10 +21,10 @@ No more manually switching models, no hoping the agent picks up on the right ski
 ## Installation
 
 ```bash
-pi install npm:pi-prompt-template-model
+pi install git:github.com/w-winter/pi-prompt-template-model
 ```
 
-Restart pi to load the extension.
+Restart pi to load the extension. The `pi-prompt-template-model` npm package is upstream's and doesn't include this fork's changes. See [Differences from Upstream](#differences-from-upstream).
 
 For delegated subagent execution (`subagent` and `inheritContext` frontmatter), install [pi-subagents](https://github.com/nicobailon/pi-subagents/) separately:
 
@@ -751,6 +751,39 @@ You can add guidance to steer when the agent reaches for it:
 
 Config persists across sessions in `~/.pi/agent/prompt-template-model.json`.
 
+## Phase Presets
+
+A phase preset keeps a model and thinking level active across many turns, such as a whole planning phase, until the agent restores your previous settings. Define presets in `~/.pi/agent/prompt-template-model.json`, then run `/reload`:
+
+```json
+{
+  "presets": {
+    "planning": {
+      "thinkingByModel": {
+        "openai-codex/gpt-6.3-astra": "persistent",
+        "pi-claude/claude-opus-5-5": "xhigh",
+        "antigravity-acp/gemini-4-neon": "high"
+      }
+    },
+    "analysis": { "thinking": "high" },
+    "review": { "model": "pi-claude/claude-opus-5-5", "thinking": "xhigh" }
+  }
+}
+```
+
+`thinkingByModel` sets a level for each model, while `thinking` alone sets one level and keeps the current model. Adding `model` switches to that model first. Use the provider and model IDs from `/model`. For `persistent`, see [Persistent Mode on Codex Astra](#persistent-mode-on-codex-astra).
+
+Presets give the agent two tools, available without `/prompt-tool on`:
+
+```
+activate_preset({ name: "planning" })
+restore_preset({})
+```
+
+Tell the agent when to call them in your prompt or skill, for example: "Activate `planning` before drafting the plan, and restore it once I approve the plan or we stop." Pi applies each change after the agent's current run ends, then continues the conversation. The preset stays active through your replies and subagent results. A prompt template's own `model` and `thinking` apply while it runs, and the preset returns afterward. If the preset has no level for the current model, names an unavailable model, or requests a level that the model doesn't support, the agent gets an error and your settings stay as they were.
+
+The footer shows the active preset. Run `/prompt-preset restore` to restore your previous settings yourself. Cancelling a run outside a prompt template restores them too, and choosing a model or thinking level manually ends the preset.
+
 ## Autocomplete
 
 Commands show their configuration in the autocomplete description:
@@ -828,3 +861,14 @@ $@
 - In chains, model-less steps inherit the chain-start model snapshot, not the previous step's model. This is intentional for deterministic behavior.
 - Delegated `subagent` prompts require [pi-subagents](https://github.com/nicobailon/pi-subagents/).
 - `run-prompt` must be explicitly enabled with `/prompt-tool on`.
+
+## Differences from Upstream
+
+This fork includes [upstream 0.12.3](https://github.com/nicobailon/pi-prompt-template-model/tree/6da205917e549cbe8e855c1d241c616ae1fb1627) and:
+
+- Supports `thinking: persistent` for [Persistent mode on Codex Astra](#persistent-mode-on-codex-astra).
+- Adds [phase presets](#phase-presets) that the agent activates and restores across turns.
+- Keeps template thinking levels from overwriting the level [pi-model-sort](https://github.com/w-winter/pi-model-sort) remembers for each model.
+- Skips prompt files that use none of this extension's frontmatter fields or `<if-model>` blocks before parsing them, so frontmatter written for other tools produces no warnings.
+- Keeps a skill queued for your next prompt when an extension starts a run, such as a background notification. This requires Pi 1.2.0 or later.
+- Installs from GitHub. Upstream publishes to npm.

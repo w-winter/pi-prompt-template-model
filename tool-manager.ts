@@ -1,14 +1,31 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Type } from "typebox";
+import { type Static, Type } from "typebox";
+import { Value } from "typebox/value";
 import { notify } from "./notifications.ts";
+import { phasePresetsSchema, registerPhasePresets } from "./phase-presets.ts";
 
 export interface ToolManagerDeps {
 	isActive(): boolean;
 	getStoredCtx(): ExtensionCommandContext | null;
 	setStoredCtx(ctx: ExtensionCommandContext | null): void;
 	executeCommand(command: string, ctx: ExtensionCommandContext): Promise<void>;
+}
+
+const configSchema = Type.Object({
+	toolEnabled: Type.Optional(Type.Boolean()),
+	toolGuidance: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+	presets: Type.Optional(phasePresetsSchema),
+});
+
+function readToolConfig(path: string): Static<typeof configSchema> {
+	if (!existsSync(path)) return {};
+	const value: unknown = JSON.parse(readFileSync(path, "utf-8"));
+	if (!Value.Check(configSchema, value)) {
+		throw new Error("Invalid prompt tool settings. Check toolEnabled, toolGuidance and presets.");
+	}
+	return value;
 }
 
 export function createToolManager(pi: ExtensionAPI, deps: ToolManagerDeps) {
@@ -19,29 +36,21 @@ export function createToolManager(pi: ExtensionAPI, deps: ToolManagerDeps) {
 	const configPath = join(getAgentDir(), "prompt-template-model.json");
 
 	try {
-		const rawConfig = JSON.parse(readFileSync(configPath, "utf-8"));
-		if (rawConfig && typeof rawConfig === "object") {
-			const config = rawConfig as { toolEnabled?: unknown; toolGuidance?: unknown };
-			if (typeof config.toolEnabled === "boolean") {
-				toolEnabled = config.toolEnabled;
-			}
-			if (typeof config.toolGuidance === "string") {
-				toolGuidance = config.toolGuidance;
-			}
-		}
+		const config = readToolConfig(configPath);
+		toolEnabled = config.toolEnabled ?? false;
+		toolGuidance = config.toolGuidance ?? null;
+		if (config.presets !== undefined) registerPhasePresets(pi, config.presets, deps.isActive);
 	} catch (error) {
-		const err = error as NodeJS.ErrnoException;
-		if (err.code !== "ENOENT") {
-			process.stderr.write(
-				`[pi-prompt-template-model] Failed to read ${configPath}: ${error instanceof Error ? error.message : String(error)}\n`,
-			);
-		}
+		process.stderr.write(
+			`[pi-prompt-template-model] Failed to read ${configPath}: ${error instanceof Error ? error.message : String(error)}\n`,
+		);
 	}
 
 	function saveToolConfig() {
 		try {
 			mkdirSync(getAgentDir(), { recursive: true });
-			writeFileSync(configPath, JSON.stringify({ toolEnabled, toolGuidance }, null, 2));
+			const config = { ...readToolConfig(configPath), toolEnabled, toolGuidance };
+			writeFileSync(configPath, JSON.stringify(config, null, 2));
 		} catch (error) {
 			process.stderr.write(
 				`[pi-prompt-template-model] Failed to write ${configPath}: ${error instanceof Error ? error.message : String(error)}\n`,

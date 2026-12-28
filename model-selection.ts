@@ -1,4 +1,4 @@
-import type { Model } from "@earendil-works/pi-ai";
+import type { Api, Model } from "@earendil-works/pi-ai";
 import type { ResolvedModelRef } from "./template-conditionals.ts";
 
 const PREFERRED_PROVIDERS = ["openai-codex", "anthropic", "github-copilot", "openrouter"];
@@ -14,12 +14,7 @@ export interface RegistryLike {
 	getAvailable(): Model<any>[];
 	isUsingOAuth(model: Model<any>): boolean;
 	hasConfiguredAuth?: (model: Model<any>) => boolean;
-	getApiKeyAndHeaders?: (model: Model<any>) => Promise<{
-		ok: boolean;
-		apiKey?: string;
-		headers?: Record<string, string>;
-		error?: string;
-	}>;
+	getApiKeyAndHeaders?: (model: Model<Api>) => Promise<{ ok: boolean }>;
 }
 
 export interface ScopedModelLike {
