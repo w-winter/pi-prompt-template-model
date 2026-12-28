@@ -4,7 +4,7 @@
 
 ### Added
 - Inline templates can set [`thinking: persistent`](README.md#persistent-mode-on-codex-astra) for `openai-codex/gpt-6.3-astra` with Pi Codex Provider. By default, the command restores the previous model, thinking level, and Persistent mode when it finishes.
-- Agents can activate a named model and thinking preset across turns and restore the previous settings when the workflow phase ends. Use `/prompt-preset restore` to restore them manually.
+- Agents can activate a named model and thinking preset across turns and restore the previous settings when the workflow phase ends. Use `/prompt-preset restore` to restore them manually. The footer shows the active preset, and a notification reports each change.
 
 ### Changed
 - The extension now requires Pi 1.2.0 or later to distinguish user prompts from runs started by extensions.

@@ -186,14 +186,15 @@ export function registerPhasePresets(
 			let content: string;
 			try {
 				content = await apply(ctx, action);
-				if (manual) notify(ctx, content, "info");
+				notify(ctx, content, "info");
 			} catch (error) {
 				content = "Preset change failed: " + (error instanceof Error ? error.message : String(error));
 				notify(ctx, content, "error");
 			} finally {
 				changing = false;
 			}
-			if (!manual) pi.sendMessage({ customType: COMMAND, content, display: true }, { triggerTurn: true });
+			// The footer and notification inform the user. The hidden message informs the agent and starts its next turn.
+			if (!manual) pi.sendMessage({ customType: COMMAND, content, display: false }, { triggerTurn: true });
 		},
 	});
 
